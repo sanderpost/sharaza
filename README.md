@@ -42,7 +42,7 @@ To install system-wide, drag `dist/Sharaza.app` to `/Applications`.
 
 ### Publish a release
 
-Push a `v*` tag. GitHub Actions builds that commit, signs it with a Developer ID certificate, notarizes it, and attaches `Sharaza.app` to a release. The tag is the version (`v0.2.0` stamps the app as `0.2.0`). Nothing is versioned automatically.
+Push a `v*` tag. GitHub Actions builds that commit, signs it with a Developer ID certificate, and attaches `Sharaza.app` to a release without waiting for Apple. Notarization continues in the background and replaces that download when Apple accepts the same build. The tag is the version (`v0.2.0` stamps the app as `0.2.0`). Nothing is versioned automatically.
 
 The release job needs these repository secrets:
 
@@ -82,7 +82,7 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
-The release asset is a notarized Apple Silicon zip. Unzip it and open `Sharaza.app`. Intel Macs are not supported by this binary.
+The release asset is an Apple Silicon zip. Until notarization finishes, Gatekeeper blocks a normal double-click; right-click `Sharaza.app` and choose Open. After Apple accepts it, the asset is replaced with the notarized app. Intel Macs are not supported by this binary.
 
 ### Run Automated Verification Suites
 ```bash

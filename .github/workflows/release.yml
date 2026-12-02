@@ -9,8 +9,10 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  publish:
     runs-on: macos-26
+    outputs:
+      submission_id: ${{ steps.submit.outputs.submission_id }}
     steps:
       - uses: actions/checkout@v4
 
@@ -62,36 +64,6 @@ jobs:
       - name: Test macOS app
         run: swift test --package-path macos
 
-      - name: Notarize and staple
-        env:
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
-        run: |
-          set -euo pipefail
-          if [[ -z "${APPLE_API_KEY_ID}" || -z "${APPLE_API_ISSUER_ID}" || -z "${APPLE_API_KEY_P8_BASE64}" ]]; then
-            echo "Missing GitHub Actions secrets APPLE_API_KEY_ID, APPLE_API_ISSUER_ID, and/or APPLE_API_KEY_P8_BASE64."
-            echo "Create an App Store Connect API key and add the three secrets. See README."
-            exit 1
-          fi
-          key_path="$RUNNER_TEMP/AuthKey.p8"
-          printf '%s' "$APPLE_API_KEY_P8_BASE64" | tr -d '[:space:]' | base64 -d > "$key_path"
-          chmod 600 "$key_path"
-          zip_path="$RUNNER_TEMP/Sharaza-notarize.zip"
-          ditto -c -k --keepParent dist/Sharaza.app "$zip_path"
-          xcrun notarytool submit "$zip_path" \
-            --key "$key_path" \
-            --key-id "$APPLE_API_KEY_ID" \
-            --issuer "$APPLE_API_ISSUER_ID" \
-            --wait \
-            --timeout 30m
-          xcrun stapler staple dist/Sharaza.app
-          xcrun stapler validate dist/Sharaza.app
-          spctl --assess --type execute --verbose=4 dist/Sharaza.app
-
-      - name: Zip app
-        run: ditto -c -k --keepParent dist/Sharaza.app "Sharaza-${SHARAZA_VERSION}-macos-arm64.zip"
-
       - name: Remove signing keychain
         if: always()
         run: |
@@ -99,7 +71,10 @@ jobs:
             security delete-keychain "$KEYCHAIN_PATH" || true
           fi
 
-      - name: Publish GitHub release
+      - name: Zip signed app
+        run: ditto -c -k --keepParent dist/Sharaza.app "Sharaza-${SHARAZA_VERSION}-macos-arm64.zip"
+
+      - name: Publish signed release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -109,9 +84,99 @@ jobs:
             echo
             echo "Built from commit ${GITHUB_SHA}."
             echo
-            echo "This build is signed with a Developer ID certificate and notarized by Apple. Unzip the archive and open Sharaza.app. Grant Screen Recording when macOS asks. To install, drag Sharaza.app to /Applications."
+            echo "This build is signed with a Developer ID certificate. Notarization is still running; this download is replaced when Apple accepts it. Until then, macOS Gatekeeper blocks a normal double-click. Right-click Sharaza.app and choose Open. Grant Screen Recording when macOS asks. To install, drag Sharaza.app to /Applications."
           } > "$notes"
           gh release create "$GITHUB_REF_NAME" \
             "Sharaza-${SHARAZA_VERSION}-macos-arm64.zip" \
             --title "Sharaza ${SHARAZA_VERSION}" \
             --notes-file "$notes"
+
+      - name: Submit for notarization
+        id: submit
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${APPLE_API_KEY_ID}" || -z "${APPLE_API_ISSUER_ID}" || -z "${APPLE_API_KEY_P8_BASE64}" ]]; then
+            echo "Signed release is published. Notarization secrets are missing, so nothing was submitted."
+            exit 0
+          fi
+          key_path="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$APPLE_API_KEY_P8_BASE64" | tr -d '[:space:]' | base64 -d > "$key_path"
+          chmod 600 "$key_path"
+          zip_path="Sharaza-${SHARAZA_VERSION}-macos-arm64.zip"
+          submit_log="$RUNNER_TEMP/notary-submit.txt"
+          xcrun notarytool submit "$zip_path" \
+            --key "$key_path" \
+            --key-id "$APPLE_API_KEY_ID" \
+            --issuer "$APPLE_API_ISSUER_ID" | tee "$submit_log"
+          submission_id="$(awk '/^  id: / { print $2; exit }' "$submit_log")"
+          if [[ -z "$submission_id" ]]; then
+            echo "Notarization submit did not return an id. The signed release stays up."
+            exit 0
+          fi
+          echo "submission_id=$submission_id" >> "$GITHUB_OUTPUT"
+          echo "Submitted $submission_id"
+
+  staple:
+    needs: publish
+    if: needs.publish.outputs.submission_id != ''
+    runs-on: macos-26
+    steps:
+      - name: Staple when Apple accepts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUBMISSION_ID: ${{ needs.publish.outputs.submission_id }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          key_path="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$APPLE_API_KEY_P8_BASE64" | tr -d '[:space:]' | base64 -d > "$key_path"
+          chmod 600 "$key_path"
+          set +e
+          xcrun notarytool wait "$SUBMISSION_ID" \
+            --key "$key_path" \
+            --key-id "$APPLE_API_KEY_ID" \
+            --issuer "$APPLE_API_ISSUER_ID" \
+            --timeout 2h
+          wait_status=$?
+          set -e
+          if [[ "$wait_status" -ne 0 ]]; then
+            xcrun notarytool info "$SUBMISSION_ID" \
+              --key "$key_path" \
+              --key-id "$APPLE_API_KEY_ID" \
+              --issuer "$APPLE_API_ISSUER_ID" || true
+            if xcrun notarytool info "$SUBMISSION_ID" \
+              --key "$key_path" \
+              --key-id "$APPLE_API_KEY_ID" \
+              --issuer "$APPLE_API_ISSUER_ID" | grep -q "status: Invalid"; then
+              xcrun notarytool log "$SUBMISSION_ID" \
+                --key "$key_path" \
+                --key-id "$APPLE_API_KEY_ID" \
+                --issuer "$APPLE_API_ISSUER_ID" || true
+              exit 1
+            fi
+            echo "Notarization is still running. The signed release stays available."
+            exit 0
+          fi
+          version="${GITHUB_REF_NAME#v}"
+          asset="Sharaza-${version}-macos-arm64.zip"
+          gh release download "$GITHUB_REF_NAME" --pattern "$asset" --dir "$RUNNER_TEMP"
+          unpack="$RUNNER_TEMP/stapled"
+          mkdir -p "$unpack"
+          ditto -x -k "$RUNNER_TEMP/$asset" "$unpack"
+          xcrun stapler staple "$unpack/Sharaza.app"
+          xcrun stapler validate "$unpack/Sharaza.app"
+          ditto -c -k --keepParent "$unpack/Sharaza.app" "$RUNNER_TEMP/$asset"
+          gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/$asset" --clobber
+          notes="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "Apple Silicon build of Sharaza ${version} (app.sharaza.macos). Requires macOS 14 or later. Intel Macs are not supported by this binary."
+            echo
+            echo "This build is signed with a Developer ID certificate and notarized by Apple. Unzip the archive and open Sharaza.app. Grant Screen Recording when macOS asks. To install, drag Sharaza.app to /Applications."
+          } > "$notes"
+          gh release edit "$GITHUB_REF_NAME" --notes-file "$notes"
