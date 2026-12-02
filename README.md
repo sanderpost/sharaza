@@ -42,14 +42,47 @@ To install system-wide, drag `dist/Sharaza.app` to `/Applications`.
 
 ### Publish a release
 
-Push a `v*` tag to build that commit on GitHub and attach `Sharaza.app` to a release. The tag is the version (`v0.2.0` stamps the app as `0.2.0`). Nothing is versioned automatically.
+Push a `v*` tag. GitHub Actions builds that commit, signs it with a Developer ID certificate, notarizes it, and attaches `Sharaza.app` to a release. The tag is the version (`v0.2.0` stamps the app as `0.2.0`). Nothing is versioned automatically.
+
+The release job needs these repository secrets:
+
+| Secret | Contents |
+| --- | --- |
+| `APPLE_CERTIFICATE_P12_BASE64` | Base64 of the Developer ID Application `.p12` |
+| `APPLE_CERTIFICATE_PASSWORD` | Password for that `.p12` |
+| `APPLE_API_KEY_ID` | App Store Connect API key id |
+| `APPLE_API_ISSUER_ID` | App Store Connect API issuer id |
+| `APPLE_API_KEY_P8_BASE64` | Base64 of the API key `.p8` |
+
+Create the certificate at [Certificates](https://developer.apple.com/account/resources/certificates/add) and choose **Developer ID Application**. Create the API key in App Store Connect under Users and Access → Integrations → App Store Connect API (access level Developer or higher). Then, from the directory that contains the downloaded files:
+
+```bash
+gh secret set APPLE_CERTIFICATE_P12_BASE64 < <(base64 < certificate.p12 | tr -d '\n')
+gh secret set APPLE_CERTIFICATE_PASSWORD --body 'the-p12-password'
+gh secret set APPLE_API_KEY_ID --body 'KEYID'
+gh secret set APPLE_API_ISSUER_ID --body 'ISSUER-UUID'
+gh secret set APPLE_API_KEY_P8_BASE64 < <(base64 < AuthKey_KEYID.p8 | tr -d '\n')
+```
+
+To make the `.p12` without Xcode, generate a key and certificate signing request, upload the request while creating the Developer ID Application certificate, then export:
+
+```bash
+openssl req -new -newkey rsa:2048 -nodes \
+  -keyout developer_id.key \
+  -out developer_id.csr \
+  -subj "/emailAddress=you@example.com/CN=Your Name/C=US"
+# Upload developer_id.csr in the certificate form and download the .cer
+openssl x509 -in developerID_application.cer -inform DER -out developer_id.pem
+openssl pkcs12 -export -inkey developer_id.key -in developer_id.pem \
+  -name "Developer ID Application: Your Name (TEAMID)" -out certificate.p12
+```
 
 ```bash
 git tag v0.2.0
 git push origin v0.2.0
 ```
 
-The release asset is an Apple Silicon zip. It is ad-hoc signed until a Developer ID certificate is available, so first launch still needs `xattr -dr com.apple.quarantine Sharaza.app`.
+The release asset is a notarized Apple Silicon zip. Unzip it and open `Sharaza.app`. Intel Macs are not supported by this binary.
 
 ### Run Automated Verification Suites
 ```bash

@@ -158,13 +158,18 @@ cat > "$CONTENTS_DIR/Info.plist" << PLIST
 PLIST
 
 echo "==> [4/4] Signing & verifying Sharaza.app..."
-SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID Application/ {print $2; exit}')"
+ENTITLEMENTS="$ROOT_DIR/macos/Sharaza.entitlements"
+SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
 if [[ -n "${SIGN_IDENTITY:-}" ]]; then
     echo "    Using certificate identity: $SIGN_IDENTITY"
-    codesign --force --deep --identifier "app.sharaza.macos" --sign "$SIGN_IDENTITY" "$APP_DIR"
+    codesign --force --options runtime --timestamp \
+        --entitlements "$ENTITLEMENTS" \
+        --identifier "app.sharaza.macos" \
+        --sign "$SIGN_IDENTITY" \
+        "$APP_DIR"
 else
-    echo "    No Apple Developer certificate found; using ad-hoc signature (identifier: app.sharaza.macos)"
-    codesign --force --deep --identifier "app.sharaza.macos" --sign - "$APP_DIR"
+    echo "    No Developer ID Application certificate found; using ad-hoc signature (identifier: app.sharaza.macos)"
+    codesign --force --identifier "app.sharaza.macos" --sign - "$APP_DIR"
 fi
 codesign --verify --deep --strict --verbose=2 "$APP_DIR"
 

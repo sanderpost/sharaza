@@ -16,3 +16,11 @@ DerivedData/
 # macOS / Editor
 .DS_Store
 *.swp
+
+# Signing material
+*.p12
+*.p8
+*.cer
+*.pem
+*.csr
+developer_id.key
