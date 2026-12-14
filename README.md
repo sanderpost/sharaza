@@ -55,6 +55,7 @@ The release job needs these repository secrets:
 | `APPLE_API_KEY_ID` | App Store Connect API key id |
 | `APPLE_API_ISSUER_ID` | App Store Connect API issuer id |
 | `APPLE_API_KEY_P8_BASE64` | Base64 of the API key `.p8` |
+| `SPARKLE_ED_PRIVATE_KEY` | Sparkle EdDSA private key that signs the in-app update feed |
 
 Create the certificate at [Certificates](https://developer.apple.com/account/resources/certificates/add) and choose **Developer ID Application**. Create the API key in App Store Connect under Users and Access → Integrations → App Store Connect API (access level Developer or higher). Then, from the directory that contains the downloaded files:
 

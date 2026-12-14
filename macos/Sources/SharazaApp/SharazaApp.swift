@@ -1,5 +1,6 @@
 import AppKit
 import SharazaKit
+import Sparkle
 import SwiftUI
 
 @MainActor
@@ -15,6 +16,7 @@ final class SharazaAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        SharazaUpdater.shared.start()
         SharazaRuntime.appState?.handleCLIArguments(CommandLine.arguments)
     }
 
@@ -49,7 +51,44 @@ struct SharazaApp: App {
 
     var body: some Scene {
         MenuBarExtra("Sharaza", systemImage: "camera.aperture") {
-            MenuBarContentView(appState: appState)
+            MenuBarContentView(appState: appState) {
+                SharazaUpdater.shared.checkForUpdates()
+            }
         }
+    }
+}
+
+/// Sparkle updater for the menu-bar app. The feed is the appcast attached to the latest GitHub release.
+final class SharazaUpdater: NSObject, SPUStandardUserDriverDelegate {
+    static let shared = SharazaUpdater()
+
+    private var controller: SPUStandardUpdaterController?
+
+    func start() {
+        guard controller == nil else { return }
+        controller = SPUStandardUpdaterController(
+            startingUpdater: true,
+            updaterDelegate: nil,
+            userDriverDelegate: self
+        )
+    }
+
+    func checkForUpdates() {
+        start()
+        NSApp.activate(ignoringOtherApps: true)
+        controller?.checkForUpdates(nil)
+    }
+
+    func standardUserDriverWillHandleShowingUpdate(
+        _ handleShowingUpdate: Bool,
+        forUpdate update: SUAppcastItem,
+        state: SPUUserUpdateState
+    ) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func standardUserDriverWillFinishUpdateSession() {
+        NSApp.setActivationPolicy(.accessory)
     }
 }

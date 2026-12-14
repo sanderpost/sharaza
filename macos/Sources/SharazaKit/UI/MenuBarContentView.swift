@@ -6,9 +6,11 @@ public struct MenuBarContentView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var recorder = ScreenRecorderService.shared
     @State private var launchAtStartup = LoginItemService.isEnabled
+    private let checkForUpdates: () -> Void
 
-    public init(appState: AppState) {
+    public init(appState: AppState, checkForUpdates: @escaping () -> Void = {}) {
         self.appState = appState
+        self.checkForUpdates = checkForUpdates
     }
 
     public var body: some View {
@@ -179,6 +181,10 @@ public struct MenuBarContentView: View {
             set: { updateLaunchAtStartup($0) }
         ))
         .onAppear { launchAtStartup = LoginItemService.isEnabled }
+
+        Button("Check for Updates…") {
+            checkForUpdates()
+        }
 
         Button("Quit Sharaza") {
             NSApp.terminate(nil)

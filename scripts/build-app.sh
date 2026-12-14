@@ -24,6 +24,20 @@ cp "$ROOT_DIR/macos/.build/release/Sharaza" "$MACOS_DIR/Sharaza"
 chmod +x "$MACOS_DIR/Sharaza"
 cp "$ROOT_DIR/LICENSE" "$RESOURCES_DIR/LICENSE"
 
+FRAMEWORK="$(find "$ROOT_DIR/macos/.build/artifacts" -type d -path '*/macos-arm64_x86_64/Sparkle.framework' -print -quit)"
+if [[ -z "$FRAMEWORK" ]]; then
+    FRAMEWORK="$(find "$ROOT_DIR/macos/.build/artifacts" -type d -name 'Sparkle.framework' -print -quit)"
+fi
+if [[ -z "$FRAMEWORK" ]]; then
+    echo "Sparkle.framework was not found in the Swift build artifacts." >&2
+    exit 1
+fi
+mkdir -p "$CONTENTS_DIR/Frameworks"
+ditto "$FRAMEWORK" "$CONTENTS_DIR/Frameworks/Sparkle.framework"
+if ! otool -l "$MACOS_DIR/Sharaza" | grep -q '@executable_path/../Frameworks'; then
+    install_name_tool -add_rpath @executable_path/../Frameworks "$MACOS_DIR/Sharaza"
+fi
+
 echo "==> [3/4] Generating Retina AppIcon.icns..."
 ICONSET_DIR="$(mktemp -d)/AppIcon.iconset"
 mkdir -p "$ICONSET_DIR"
@@ -128,6 +142,12 @@ cat > "$CONTENTS_DIR/Info.plist" << PLIST
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
     <string>${BUILD_NUMBER}</string>
+    <key>SUFeedURL</key>
+    <string>https://github.com/sanderpost/sharaza/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>8wmEYx/43mO+iNzFgLNwMYpDJRmSuKaQ0ntS+TtYfxs=</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -160,8 +180,23 @@ PLIST
 echo "==> [4/4] Signing & verifying Sharaza.app..."
 ENTITLEMENTS="$ROOT_DIR/macos/Sharaza.entitlements"
 SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
+SPARKLE_FW="$CONTENTS_DIR/Frameworks/Sparkle.framework/Versions/B"
+sign_sparkle() {
+    local identity="$1"
+    local -a args
+    args=(--force --options runtime --sign "$identity")
+    if [[ "$identity" != "-" ]]; then
+        args+=(--timestamp)
+    fi
+    codesign "${args[@]}" "$SPARKLE_FW/XPCServices/Installer.xpc"
+    codesign "${args[@]}" --preserve-metadata=entitlements "$SPARKLE_FW/XPCServices/Downloader.xpc"
+    codesign "${args[@]}" "$SPARKLE_FW/Autoupdate"
+    codesign "${args[@]}" "$SPARKLE_FW/Updater.app"
+    codesign "${args[@]}" "$CONTENTS_DIR/Frameworks/Sparkle.framework"
+}
 if [[ -n "${SIGN_IDENTITY:-}" ]]; then
     echo "    Using certificate identity: $SIGN_IDENTITY"
+    sign_sparkle "$SIGN_IDENTITY"
     codesign --force --options runtime --timestamp \
         --entitlements "$ENTITLEMENTS" \
         --identifier "app.sharaza.macos" \
@@ -169,6 +204,7 @@ if [[ -n "${SIGN_IDENTITY:-}" ]]; then
         "$APP_DIR"
 else
     echo "    No Developer ID Application certificate found; using ad-hoc signature (identifier: app.sharaza.macos)"
+    sign_sparkle -
     codesign --force --identifier "app.sharaza.macos" --sign - "$APP_DIR"
 fi
 codesign --verify --deep --strict --verbose=2 "$APP_DIR"

@@ -10,6 +10,9 @@ let package = Package(
         .executable(name: "Sharaza", targets: ["SharazaApp"]),
         .library(name: "SharazaKit", targets: ["SharazaKit"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0"),
+    ],
     targets: [
         .target(
             name: "CSharazaFFI",
@@ -49,10 +52,16 @@ let package = Package(
         ),
         .executableTarget(
             name: "SharazaApp",
-            dependencies: ["SharazaKit"],
+            dependencies: [
+                "SharazaKit",
+                .product(name: "Sparkle", package: "Sparkle"),
+            ],
             path: "Sources/SharazaApp",
             swiftSettings: [
                 .swiftLanguageMode(.v5)
+            ],
+            linkerSettings: [
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]),
             ]
         ),
         .testTarget(
