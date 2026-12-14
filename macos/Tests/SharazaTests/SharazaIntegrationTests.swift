@@ -53,6 +53,26 @@ final class SharazaIntegrationTests: XCTestCase {
         XCTAssertEqual(presets[0].name, "Annotated WebP")
     }
 
+    func testRegionCaptureUsesFrozenPixelsOnOffsetRetinaDisplay() async throws {
+        let image = makePatternedCGImage(width: 200, height: 120)
+        let snapshot = RegionSnapshot(image: image, quartzRect: CGRect(x: -100, y: 30, width: 100, height: 60))
+        let selection = CGRect(x: -90, y: 35, width: 40, height: 20)
+        let frame = try await ScreenCaptureService.shared.captureQuartzRegion(
+            selection,
+            metadata: CaptureMetadata(window_title: "Menu", process_name: "Browser"),
+            settings: try core.loadConfig().default_settings,
+            snapshot: snapshot
+        )
+
+        let expected = try XCTUnwrap(image.cropping(to: CGRect(x: 20, y: 10, width: 80, height: 40)))
+        XCTAssertEqual(frame.pngData, try XCTUnwrap(expected.pngData()))
+        XCTAssertEqual(frame.quartzRect, selection)
+        XCTAssertEqual(frame.metadata.width, 80)
+        XCTAssertEqual(frame.metadata.height, 40)
+        XCTAssertEqual(frame.metadata.window_title, "Menu")
+        XCTAssertEqual(frame.metadata.process_name, "Browser")
+    }
+
     func testImageWorkflowBeautifierAndSQLiteHistoryRoundTrip() async throws {
         let baseCG = makeSolidCGImage(width: 200, height: 120, r: 40, g: 120, b: 220)
         let png = try XCTUnwrap(baseCG.pngData())

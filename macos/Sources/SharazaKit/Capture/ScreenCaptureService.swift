@@ -10,6 +10,32 @@ public struct CapturedFrame: Sendable {
     public let quartzRect: CGRect
 }
 
+public struct RegionSnapshot: Sendable {
+    let image: CGImage
+    let quartzRect: CGRect
+
+    func cropped(to selection: CGRect) throws -> RegionSnapshot {
+        let clipped = selection.intersection(quartzRect)
+        guard !clipped.isNull, clipped.width >= 2, clipped.height >= 2 else {
+            throw CaptureError.captureFailed("Selected region is outside display bounds")
+        }
+
+        // Quartz and CGImage both use a top-left origin. Convert display points to native pixels.
+        let scaleX = CGFloat(image.width) / quartzRect.width
+        let scaleY = CGFloat(image.height) / quartzRect.height
+        let pixels = CGRect(
+            x: ((clipped.minX - quartzRect.minX) * scaleX).rounded(),
+            y: ((clipped.minY - quartzRect.minY) * scaleY).rounded(),
+            width: (clipped.width * scaleX).rounded(),
+            height: (clipped.height * scaleY).rounded()
+        )
+        guard let crop = image.cropping(to: pixels) else {
+            throw CaptureError.captureFailed("Failed to crop the selected region")
+        }
+        return RegionSnapshot(image: crop, quartzRect: clipped)
+    }
+}
+
 public enum CaptureError: LocalizedError {
     case permissionDenied
     case noDisplayFound
@@ -193,8 +219,38 @@ public final class ScreenCaptureService: Sendable {
         _ quartzRect: CGRect,
         metadata: CaptureMetadata? = nil,
         settings: TaskSettings,
-        excludeOwnApp: Bool = true
+        excludeOwnApp: Bool = true,
+        snapshot: RegionSnapshot? = nil
     ) async throws -> CapturedFrame {
+        let region: RegionSnapshot
+        if let snapshot {
+            region = try snapshot.cropped(to: quartzRect)
+        } else {
+            region = try await captureRegionImage(quartzRect, captureCursor: settings.capture_cursor, excludeOwnApp: excludeOwnApp)
+        }
+        let image = region.image
+        guard let png = image.pngData() else {
+            throw CaptureError.captureFailed("PNG encoding failed")
+        }
+
+        return CapturedFrame(
+            cgImage: image,
+            pngData: png,
+            metadata: CaptureMetadata(
+                window_title: metadata?.window_title,
+                process_name: metadata?.process_name,
+                width: UInt32(image.width),
+                height: UInt32(image.height)
+            ),
+            quartzRect: region.quartzRect
+        )
+    }
+
+    func captureRegionImage(
+        _ quartzRect: CGRect,
+        captureCursor: Bool,
+        excludeOwnApp: Bool = true
+    ) async throws -> RegionSnapshot {
         guard await PermissionsManager.shared.ensureScreenRecordingAccess() else {
             throw CaptureError.permissionDenied
         }
@@ -233,24 +289,10 @@ public final class ScreenCaptureService: Sendable {
         config.sourceRect = localRect
         config.width = max(1, Int((localRect.width * scale).rounded()))
         config.height = max(1, Int((localRect.height * scale).rounded()))
-        config.showsCursor = settings.capture_cursor
+        config.showsCursor = captureCursor
 
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        guard let png = image.pngData() else {
-            throw CaptureError.captureFailed("PNG encoding failed")
-        }
-
-        return CapturedFrame(
-            cgImage: image,
-            pngData: png,
-            metadata: CaptureMetadata(
-                window_title: metadata?.window_title,
-                process_name: metadata?.process_name,
-                width: UInt32(image.width),
-                height: UInt32(image.height)
-            ),
-            quartzRect: clipped
-        )
+        return RegionSnapshot(image: image, quartzRect: clipped)
     }
 
     private func captureSCDisplay(

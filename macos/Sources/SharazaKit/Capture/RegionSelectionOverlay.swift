@@ -25,6 +25,13 @@ public final class RegionSelectionOverlay {
     private init() {}
 
     public func selectRegion(allowWindowSnap: Bool = true) async -> RegionSelectionOutcome {
+        await selectRegionWithSnapshot(allowWindowSnap: allowWindowSnap, captureCursor: false).outcome
+    }
+
+    func selectRegionWithSnapshot(
+        allowWindowSnap: Bool = true,
+        captureCursor: Bool
+    ) async -> (outcome: RegionSelectionOutcome, snapshot: RegionSnapshot?) {
         if continuation != nil {
             cancel()
         }
@@ -32,43 +39,28 @@ public final class RegionSelectionOverlay {
         let windows = allowWindowSnap ? WindowInspector.listApplicationWindows() : []
 
         // Pre-capture each screen backdrop so pixels under the magnifier & frozen screen are exact
-        var backdrops: [NSScreen: CGImage] = [:]
+        var backdrops: [NSScreen: RegionSnapshot] = [:]
         for screen in NSScreen.screens {
             let qRect = ScreenCoordinates.appKitToQuartz(screen.frame)
-            if let img = try? await captureBackdropForScreen(quartzRect: qRect, scale: screen.backingScaleFactor) {
-                backdrops[screen] = img
-            }
+            backdrops[screen] = try? await ScreenCaptureService.shared.captureRegionImage(qRect, captureCursor: captureCursor)
         }
 
-        return await withCheckedContinuation { cont in
+        let outcome = await withCheckedContinuation { cont in
             self.continuation = cont
             self.presentPanels(windows: windows, backdrops: backdrops, allowWindowSnap: allowWindowSnap)
         }
-    }
 
-    private func captureBackdropForScreen(quartzRect: CGRect, scale: CGFloat) async throws -> CGImage? {
-        // Fast single-display snapshot via ScreenCaptureKit
-        let dummy = TaskSettings(
-            description: "", capture_type: .Region, after_capture_tasks: 0, after_upload_tasks: 0,
-            screenshot_delay_ms: 0, capture_cursor: false, capture_shadow: false, capture_transparent: false,
-            screenshots_folder: "", sub_folder_pattern: "", name_pattern: "", name_pattern_window: "",
-            max_name_length: 100, max_title_length: 50, image_format: .PNG, jpeg_quality: 90,
-            file_exist_action: .UniqueName, thumbnail_width: 200, thumbnail_height: 0, thumbnail_name_suffix: "",
-            image_effects: ImageEffectsConfig(), image_uploader: .Imgur, text_uploader: .GitHubGist,
-            file_uploader: .ZeroXZero, url_shortener: .IsGd, url_sharing_service: .Reddit,
-            custom_uploader_name: nil, result_force_https: false, url_regex_replace_enabled: false,
-            url_regex_pattern: "", url_regex_replacement: "", auto_shorten_url_length: 0,
-            clipboard_content_format: "", open_url_format: "", max_upload_retries: 0,
-            recording_fps: 30, recording_gif_fps: 15, recording_bitrate: 8_000_000,
-            recording_system_audio: false, recording_microphone: false,
-            show_toast_notification: false, play_sound_after_capture: false, external_actions: []
-        )
-        return try? await ScreenCaptureService.shared.captureQuartzRegion(quartzRect, settings: dummy).cgImage
+        // Activating the overlay can dismiss hover menus. Keep the pixels the user selected.
+        guard case .region(let rect, _) = outcome else { return (outcome, nil) }
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let snapshot = backdrops.values.first { $0.quartzRect.contains(center) }
+            ?? backdrops.values.first { $0.quartzRect.intersects(rect) }
+        return (outcome, snapshot)
     }
 
     private func presentPanels(
         windows: [DesktopWindowInfo],
-        backdrops: [NSScreen: CGImage],
+        backdrops: [NSScreen: RegionSnapshot],
         allowWindowSnap: Bool
     ) {
         NSCursor.crosshair.push()
@@ -114,7 +106,7 @@ public final class RegionSelectionOverlay {
             let view = RegionSelectionCanvasView(
                 frame: CGRect(origin: .zero, size: screen.frame.size),
                 screen: screen,
-                backdrop: backdrops[screen],
+                backdrop: backdrops[screen]?.image,
                 candidateWindows: windows,
                 allowWindowSnap: allowWindowSnap,
                 onComplete: { [weak self] outcome in

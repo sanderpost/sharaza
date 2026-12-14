@@ -35,8 +35,10 @@ Reverse-engineered and verified against ShareX `v22.4.0` (`81507974a3a14cbcd4b71
 
 ### Build Installable `Sharaza.app` Bundle
 ```bash
-./scripts/build-app.sh
-open dist/Sharaza.app
+make build  # Build dist/Sharaza.app (also: make or make app)
+make run    # Build and launch Sharaza
+make core   # Build just the release Rust library for Swift
+make clean  # Remove the app bundle and Rust/Swift build artifacts
 ```
 To install system-wide, drag `dist/Sharaza.app` to `/Applications`.
 
@@ -86,11 +88,7 @@ The release asset is an Apple Silicon zip. Until notarization finishes, Gatekeep
 
 ### Run Automated Verification Suites
 ```bash
-# 1. Rust Core + C ABI FFI + Upstream .sxcu Corpus Tests
-cargo test --workspace
-
-# 2. Native macOS Swift + C ABI + Vision OCR/QR + GIF + SQLite Integration Tests
-swift test --package-path macos
+make test   # Build the Rust library, then run the Rust and Swift test suites
 ```
 
 ---

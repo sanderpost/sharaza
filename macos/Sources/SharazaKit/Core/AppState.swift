@@ -258,47 +258,30 @@ public final class AppState: ObservableObject {
                 frame = try await ScreenCaptureService.shared.captureActiveMonitor(settings: settings)
             case .ActiveWindow:
                 frame = try await ScreenCaptureService.shared.captureActiveWindow(settings: settings)
-            case .Window:
+            case .Window, .Region:
                 guard await PermissionsManager.shared.ensureScreenRecordingAccess() else {
                     throw CaptureError.permissionDenied
                 }
-                let sel = await RegionSelectionOverlay.shared.selectRegion(allowWindowSnap: true)
-                switch sel {
-                case .window(let win):
-                    frame = try await ScreenCaptureService.shared.captureWindow(windowID: win.windowID, fallbackInfo: win, settings: settings)
-                case .region(let r, let w):
-                    frame = try await ScreenCaptureService.shared.captureQuartzRegion(
-                        r,
-                        metadata: CaptureMetadata(window_title: w?.title, process_name: w?.ownerName),
-                        settings: settings
-                    )
-                case .cancelled:
-                    statusBanner = "Capture cancelled"
-                    return
-                }
-            case .Region:
-                guard await PermissionsManager.shared.ensureScreenRecordingAccess() else {
-                    throw CaptureError.permissionDenied
-                }
-                if settings.screenshot_delay_ms > 0 {
+                if type == .Region && settings.screenshot_delay_ms > 0 {
                     try await Task.sleep(nanoseconds: settings.screenshot_delay_ms * 1_000_000)
                 }
-                let sel = await RegionSelectionOverlay.shared.selectRegion(allowWindowSnap: true)
+                let (sel, snapshot) = await RegionSelectionOverlay.shared.selectRegionWithSnapshot(captureCursor: settings.capture_cursor)
                 switch sel {
                 case .window(let win):
                     frame = try await ScreenCaptureService.shared.captureWindow(windowID: win.windowID, fallbackInfo: win, settings: settings)
                 case .region(let r, let w):
-                    if config.remember_last_region {
+                    if type == .Region && config.remember_last_region {
                         config.last_region = [Int32(r.origin.x), Int32(r.origin.y), Int32(r.width), Int32(r.height)]
                         try? core.saveConfig(config)
                     }
                     frame = try await ScreenCaptureService.shared.captureQuartzRegion(
                         r,
                         metadata: CaptureMetadata(window_title: w?.title, process_name: w?.ownerName),
-                        settings: settings
+                        settings: settings,
+                        snapshot: snapshot
                     )
                 case .cancelled:
-                    statusBanner = "Region selection cancelled"
+                    statusBanner = type == .Region ? "Region selection cancelled" : "Capture cancelled"
                     return
                 }
             case .LastRegion:
@@ -566,7 +549,7 @@ public final class AppState: ObservableObject {
             return
         }
         let settings = config.default_settings
-        let sel = await RegionSelectionOverlay.shared.selectRegion(allowWindowSnap: true)
+        let (sel, snapshot) = await RegionSelectionOverlay.shared.selectRegionWithSnapshot(captureCursor: settings.capture_cursor)
         guard case .region(let r, _) = sel else {
             if case .window(let w) = sel,
                let frame = try? await ScreenCaptureService.shared.captureWindow(windowID: w.windowID, fallbackInfo: w, settings: settings),
@@ -579,7 +562,7 @@ public final class AppState: ObservableObject {
             return
         }
         do {
-            let frame = try await ScreenCaptureService.shared.captureQuartzRegion(r, settings: settings)
+            let frame = try await ScreenCaptureService.shared.captureQuartzRegion(r, settings: settings, snapshot: snapshot)
             let ocr = try VisionService.recognizeText(in: frame.cgImage)
             latestOCRText = ocr.fullText
             if !ocr.fullText.isEmpty {
@@ -598,10 +581,10 @@ public final class AppState: ObservableObject {
             return
         }
         let settings = config.default_settings
-        let sel = await RegionSelectionOverlay.shared.selectRegion(allowWindowSnap: false)
+        let (sel, snapshot) = await RegionSelectionOverlay.shared.selectRegionWithSnapshot(allowWindowSnap: false, captureCursor: settings.capture_cursor)
         guard case .region(let r, _) = sel else { return }
         do {
-            let frame = try await ScreenCaptureService.shared.captureQuartzRegion(r, settings: settings)
+            let frame = try await ScreenCaptureService.shared.captureQuartzRegion(r, settings: settings, snapshot: snapshot)
             let codes = try VisionService.decodeQRAndBarcodes(in: frame.cgImage)
             latestDecodedBarcodes = codes
             if let first = codes.first {
